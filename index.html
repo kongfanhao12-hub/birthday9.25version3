@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>媒体轮播 | 视频 + 图片顺序播放</title>
+  <meta name="description" content="在 GitHub Pages 上按顺序播放一个视频与多张图片的简易播放器。适配手机扫码观看。" />
+  <style>
+    :root { --bg:#0f172a; --fg:#e2e8f0; --card:#111827; --accent:#fbbf24; --muted:#94a3b8; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; background: linear-gradient(120deg,#0b1226,#121a34); color: var(--fg); }
+    .wrap { min-height: 100svh; display:grid; place-items:center; padding: 20px; }
+    .card { width:min(960px, 96vw); background:rgba(17,24,39,.72); border:1px solid rgba(255,255,255,.08); border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,.35); overflow:hidden; }
+    header { padding: 16px 18px; border-bottom:1px solid rgba(255,255,255,.08); display:flex; align-items:center; gap:10px; }
+    header .dot { width:10px; height:10px; border-radius:50%; background: var(--accent); box-shadow: 0 0 16px rgba(251,191,36,.6); }
+    header h1 { margin:0; font-size: 18px; letter-spacing:.5px; }
+
+    .stage { position:relative; width:100%; aspect-ratio:9/16; background:#020617; display:grid; place-items:center; }
+    video, img.media { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:none; }
+    .visible { display:block; }
+
+    .overlay { position:absolute; inset:auto 0 0 0; display:flex; align-items:center; gap:8px; padding:10px 12px; background:linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,.55) 60%); }
+    .btn { -webkit-tap-highlight-color:transparent; cursor:pointer; user-select:none; border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.05); color:#e5e7eb; border-radius:12px; padding:8px 12px; font-size:14px; }
+    .btn:hover { transform: translateY(-1px); }
+    .spacer { flex:1; }
+    .label { font-size:12px; color:var(--muted); }
+
+    .bar { position:relative; height:6px; background:rgba(255,255,255,.15); border-radius:999px; overflow:hidden; }
+    .bar > i { position:absolute; left:0; top:0; height:100%; width:0%; background:linear-gradient(90deg,#fde68a,#fbbf24); }
+
+    .tip { padding:12px 14px; font-size:13px; color:#cbd5e1; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+    .links { display:flex; gap:10px; flex-wrap:wrap; }
+    .link { text-decoration:none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <header>
+        <span class="dot"></span>
+        <h1>🎬 媒体轮播 · 视频 + 图片按顺序播放</h1>
+      </header>
+
+      <div class="stage" id="stage">
+        <video id="playerVideo" playsinline webkit-playsinline controls class=""></video>
+        <img id="playerImage" class="media" alt="slide" />
+        <div class="overlay">
+          <button class="btn" id="prevBtn">上一项</button>
+          <button class="btn" id="playPauseBtn">播放</button>
+          <button class="btn" id="nextBtn">下一项</button>
+          <div class="spacer"></div>
+          <span class="label" id="statusLabel">0 / 0</span>
+        </div>
+      </div>
+
+      <div class="tip">
+        <div>📱 把下面 <b>playlist</b> 里的地址换成你的视频和图片文件名（放到同目录）。支持自动连播。</div>
+        <div class="links">
+          <a class="btn link" id="directLink" href="#" target="_blank" rel="noopener">当前媒体直达</a>
+          <a class="btn link" href="./" target="_blank" rel="noopener">刷新</a>
+        </div>
+      </div>
+
+      <div style="padding:0 14px 14px 14px;font-size:12px;color:#94a3b8;">
+        使用：将 <code>countdown.mp4</code>、<code>photo1.jpg</code>、<code>photo2.jpg</code> 放到本页同目录；如需静音自动播放，请把视频文件默认静音并在开始后点“取消静音”。若需循环把 <code>loop</code> 改为 <code>true</code>。
+      </div>
+    </div>
+  </div>
+
+<script>
+  // ======= 在这里配置你的播放清单（按顺序播放） =======
+  // type 可选: 'video' 或 'image'
+  // 对于图片，使用 duration(秒) 指定停留时间
+  const playlist = [
+    { type: 'image', src: 'cover.png', duration: 6 },
+    { type: 'video', src: 'countdown_fireworks.mp4', muted: false },
+    { type: 'image', src: 'fengguang.png', duration: 3 }
+  ];
+  const loop = false; // 是否循环
+  // ================================================
+
+  const videoEl = document.getElementById('playerVideo');
+  const imgEl = document.getElementById('playerImage');
+  const playPauseBtn = document.getElementById('playPauseBtn');
+  const prevBtn = document.getElementById('prevBtn');
+  const nextBtn = document.getElementById('nextBtn');
+  const statusLabel = document.getElementById('statusLabel');
+  const directLink = document.getElementById('directLink');
+
+  let index = 0;
+  let timer = null;
+  let playing = false;
+
+  function updateStatus() {
+    statusLabel.textContent = `${index+1} / ${playlist.length}`;
+    directLink.href = playlist[index]?.src || '#';
+  }
+
+  function clearTimer() { if (timer) { clearTimeout(timer); timer = null; } }
+
+// 预加载 + 显示图片（最后一张且不循环：无限停留）
+function showImage(item) {
+  // 隐藏并清空视频，避免黑帧
+  videoEl.pause();
+  videoEl.classList.remove('visible');
+  videoEl.removeAttribute('src');
+
+  // 隐藏旧图
+  imgEl.classList.remove('visible');
+  clearTimer();
+
+  const probe = new Image();
+  probe.onload = () => {
+    imgEl.src = item.src;
+    imgEl.classList.add('visible');
+
+    const isLast = (index === playlist.length - 1);
+    if (!isLast || loop) {
+      timer = setTimeout(next, (item.duration || 3) * 1000);
+    } else {
+      playing = false; updatePlayBtn(); // 最后一张停住
+    }
+  };
+  probe.onerror = () => {
+    // 可见的错误提示，避免“黑屏无反馈”
+    imgEl.src = '';
+    imgEl.classList.add('visible');
+    imgEl.style.background = '#000';
+    imgEl.insertAdjacentHTML(
+      'afterend',
+      `<div style="position:absolute;inset:0;display:grid;place-items:center;color:#fca5a5;font-size:14px;">
+         图片加载失败：${item.src.replace(/</g,'&lt;')}
+       </div>`
+    );
+    playing = false; updatePlayBtn();
+  };
+
+  probe.src = item.src; // 开始加载
+}
+
+function showVideo(item) {
+  clearTimer();
+  imgEl.classList.remove('visible');
+
+  // 重新设置视频源并显示
+  videoEl.src = item.src;
+  videoEl.muted = !!item.muted;
+  videoEl.classList.add('visible');
+
+  if (playing) {
+    const p = videoEl.play();
+    if (p && p.catch) p.catch(()=>{}); // 兼容移动端自动播放限制
+  }
+}
+
+  function load(i) {
+    index = i;
+    const item = playlist[index];
+    if (!item) return;
+    if (item.type === 'image') showImage(item); else showVideo(item);
+    updateStatus();
+  }
+
+  function next() {
+    let i = index + 1;
+    if (i >= playlist.length) { if (loop) i = 0; else { playing = false; updatePlayBtn(); } }
+    if (i < playlist.length) load(i);
+  }
+  function prev() { let i = index - 1; if (i < 0) i = loop ? playlist.length-1 : 0; load(i); }
+
+  function updatePlayBtn() { playPauseBtn.textContent = playing ? '暂停' : '播放'; }
+
+  playPauseBtn.addEventListener('click', () => {
+    playing = !playing; updatePlayBtn();
+    const item = playlist[index];
+    if (playing) {
+      if (item.type === 'video') { const p = videoEl.play(); if (p && p.catch) p.catch(()=>{}); }
+      else { clearTimer(); timer = setTimeout(next, (item.duration || 3) * 1000); }
+    } else {
+      if (item.type === 'video') videoEl.pause(); else clearTimer();
+    }
+  });
+
+  nextBtn.addEventListener('click', () => { playing = true; updatePlayBtn(); next(); });
+  prevBtn.addEventListener('click', () => { playing = true; updatePlayBtn(); prev(); });
+
+  // 当视频结束后自动切到下一项
+  videoEl.addEventListener('ended', () => { if (playing) next(); });
+
+  // 初始化
+  load(0); updatePlayBtn(); updateStatus();
+</script>
+</body>
+</html>
